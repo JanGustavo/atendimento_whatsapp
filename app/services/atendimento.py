@@ -4,10 +4,10 @@ from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, update
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.upsert import insert_conflict
 from app.core.utils import now
 from app.models import Atribuicao, ConfiguracaoBot, Conversa, Mensagem, Setor, Usuario
 from app.providers import MensagemEntrada, WhatsAppProvider
@@ -217,7 +217,7 @@ async def receber_mensagem(
     ).scalar_one_or_none()
     if conversa is None:
         await db.execute(
-            sqlite_insert(Conversa)
+            insert_conflict(db, Conversa)
             .values(
                 numero=entrada.numero,
                 nome_contato=entrada.nome_contato,
@@ -239,7 +239,7 @@ async def receber_mensagem(
             )
         ).scalar_one()
     resultado = await db.execute(
-        sqlite_insert(Mensagem)
+        insert_conflict(db, Mensagem)
         .values(
             conversa_id=conversa.id,
             origem="cliente",

@@ -29,10 +29,10 @@ class Usuario(Base):
     role: Mapped[str] = mapped_column(String(20))
     ativo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     online: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    ultima_atividade_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ultima_atividade_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     mesh_user_id: Mapped[str | None] = mapped_column(String(255), unique=True)
     foto_chave: Mapped[str | None] = mapped_column(String(40), unique=True)
-    ultima_atribuicao_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ultima_atribuicao_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     setor_interno_id: Mapped[int | None] = mapped_column(Integer)
 
 
@@ -61,9 +61,12 @@ class MensagemInterna(Base):
     texto: Mapped[str] = mapped_column(Text, nullable=False)
     imagem_chave: Mapped[str | None] = mapped_column(String(40), unique=True)
     audio_chave: Mapped[str | None] = mapped_column(String(40), unique=True)
-    apagada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    editada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    documento_chave: Mapped[str | None] = mapped_column(String(40), unique=True)
+    documento_nome: Mapped[str | None] = mapped_column(String(120))
+    documento_mime: Mapped[str | None] = mapped_column(String(120))
+    apagada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    editada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=agora)
 
 
 class MensagemGrupo(Base):
@@ -74,9 +77,12 @@ class MensagemGrupo(Base):
     texto: Mapped[str] = mapped_column(Text, nullable=False)
     imagem_chave: Mapped[str | None] = mapped_column(String(40), unique=True)
     audio_chave: Mapped[str | None] = mapped_column(String(40), unique=True)
-    apagada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    editada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    documento_chave: Mapped[str | None] = mapped_column(String(40), unique=True)
+    documento_nome: Mapped[str | None] = mapped_column(String(120))
+    documento_mime: Mapped[str | None] = mapped_column(String(120))
+    apagada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    editada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=agora)
 
 
 class LeituraInterna(Base):
@@ -90,7 +96,7 @@ class LeituraInterna(Base):
     tipo: Mapped[str] = mapped_column(String(10), nullable=False)
     alvo_id: Mapped[int] = mapped_column(Integer, nullable=False)
     ultima_mensagem_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    lida_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    lida_em: Mapped[datetime] = mapped_column(DateTime(timezone=False), nullable=False)
 
 
 class SimuladorEstado(Base):
@@ -117,6 +123,7 @@ class Conversa(Base):
             "numero",
             unique=True,
             sqlite_where=text("status = 'aberta'"),
+            postgresql_where=text("status = 'aberta'"),
         ),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -127,15 +134,15 @@ class Conversa(Base):
     atribuido_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), index=True)
     status: Mapped[str] = mapped_column(String(20), default="aberta", nullable=False)
     etapa: Mapped[str] = mapped_column(String(30), default="menu_setor", nullable=False)
-    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
-    primeira_resposta_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    encerrada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    arquivada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=agora)
+    primeira_resposta_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    encerrada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    arquivada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     arquivada_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"))
-    contato_optin_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    timer_inicio_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    timer_prazo_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    timer_aviso_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    contato_optin_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    timer_inicio_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    timer_prazo_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    timer_aviso_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     timer_extensoes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     tentativas_timer: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     setor: Mapped[Setor | None] = relationship()
@@ -151,10 +158,13 @@ class Mensagem(Base):
     texto: Mapped[str] = mapped_column(Text)
     imagem_chave: Mapped[str | None] = mapped_column(String(40), unique=True)
     audio_chave: Mapped[str | None] = mapped_column(String(40), unique=True)
+    documento_chave: Mapped[str | None] = mapped_column(String(40), unique=True)
+    documento_nome: Mapped[str | None] = mapped_column(String(120))
+    documento_mime: Mapped[str | None] = mapped_column(String(120))
     provider_id: Mapped[str | None] = mapped_column(String(255), unique=True)
     envio_status: Mapped[str | None] = mapped_column(String(20))
-    lida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    lida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=agora)
 
 
 class LeituraConversa(Base):
@@ -166,7 +176,7 @@ class LeituraConversa(Base):
     conversa_id: Mapped[int] = mapped_column(ForeignKey("conversas.id"), index=True)
     usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"), index=True)
     ultima_mensagem_id: Mapped[int] = mapped_column(Integer, nullable=False)
-    lida_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    lida_em: Mapped[datetime] = mapped_column(DateTime(timezone=False), nullable=False)
 
 
 class Atribuicao(Base):
@@ -176,7 +186,7 @@ class Atribuicao(Base):
     de_usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"))
     para_usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"))
     motivo: Mapped[str] = mapped_column(String(80))
-    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    criada_em: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=agora)
 
 
 class Computador(Base):
@@ -199,7 +209,7 @@ class Chamado(Base):
     computador_id: Mapped[int] = mapped_column(ForeignKey("computadores.id"), index=True)
     descricao: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="aberto", nullable=False)
-    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    criado_em: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=agora)
     solucao: Mapped[str | None] = mapped_column(Text)
     computador: Mapped[Computador] = relationship()
 
@@ -212,14 +222,14 @@ class AcessoRemoto(Base):
     chamado_id: Mapped[int] = mapped_column(ForeignKey("chamados.id"), index=True)
     solicitante_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"))
     computador_id: Mapped[int] = mapped_column(ForeignKey("computadores.id"))
-    inicio_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
-    fim_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    inicio_em: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=agora)
+    fim_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     resultado: Mapped[str] = mapped_column(String(20), nullable=False)
-    expira_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expira_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     autorizado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"))
-    autorizado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    autorizado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     respondido_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"))
-    respondido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    respondido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
     encerrado_por_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"))
     solicitante: Mapped[Usuario] = relationship(foreign_keys=[solicitante_id])
     computador: Mapped[Computador] = relationship()
@@ -242,6 +252,6 @@ class SessaoMeshCentral(Base):
     computador_id: Mapped[int] = mapped_column(ForeignKey("computadores.id"), index=True)
     acesso_id: Mapped[int | None] = mapped_column(ForeignKey("acessos_remotos.id"), index=True)
     estado: Mapped[str] = mapped_column(String(20), nullable=False)
-    inicio_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    fim_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    observado_em: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=agora)
+    inicio_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    fim_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    observado_em: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=agora)

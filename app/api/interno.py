@@ -6,15 +6,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.requests import Request
 from fastapi.responses import FileResponse
 from sqlalchemy import and_, case, func, or_, select, update
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api._shared import form
 from app.api.deps import UsuarioAtual, get_current_user
 from app.core.database import get_db
+from app.core.upsert import insert_conflict
 from app.core.utils import now
 from app.models import LeituraInterna, MensagemGrupo, MensagemInterna, SetorInterno, Usuario
-from app.services.media import caminho_media, foto_url, guardar_audio, guardar_webp
+from app.services.media import caminho_media, foto_url, guardar_audio, guardar_documento, guardar_webp
 from app.services.presenca import esta_conectado
 
 router = APIRouter(prefix="/api/interno")
@@ -135,7 +135,7 @@ async def listar_conversas(db: AsyncSession = Depends(get_db),
             "tipo": "direta", "alvo_id": colega.id, "nome": colega.nome,
             "foto_url": foto_url(colega), "online": esta_conectado(colega),
             "ultimo_remetente": "Você" if ultima.remetente_id == user.user_id else colega.nome,
-            "ultima_previa": "Mensagem apagada" if ultima.apagada_em else ultima.texto[:120] if ultima.texto else "Áudio" if ultima.audio_chave else "Imagem",
+            "ultima_previa": "Mensagem apagada" if ultima.apagada_em else ultima.texto[:120] if ultima.texto else "Áudio" if ultima.audio_chave else "Documento" if ultima.documento_chave else "Imagem",
             "ultima_em": ultima.criada_em.isoformat(),
             "nao_lidas": nao_lidas_diretas.get(colega.id, 0),
         })
@@ -147,7 +147,7 @@ async def listar_conversas(db: AsyncSession = Depends(get_db),
             "foto_url": None, "online": None,
             "ultimo_remetente": ("Você" if ultima.remetente_id == user.user_id else remetente.nome)
                                 if ultima and remetente else None,
-            "ultima_previa": ("Mensagem apagada" if ultima.apagada_em else ultima.texto[:120] if ultima.texto else "Áudio" if ultima.audio_chave else "Imagem") if ultima else None,
+            "ultima_previa": ("Mensagem apagada" if ultima.apagada_em else ultima.texto[:120] if ultima.texto else "Áudio" if ultima.audio_chave else "Documento" if ultima.documento_chave else "Imagem") if ultima else None,
             "ultima_em": ultima.criada_em.isoformat() if ultima else None,
             "nao_lidas": nao_lidas_grupos.get(setor.id, 0),
         })
@@ -175,7 +175,7 @@ async def marcar_leitura(tipo: str, alvo_id: int, db: AsyncSession = Depends(get
     else:
         raise HTTPException(status_code=404, detail="Conversa não encontrada")
     if ultimo:
-        insercao = sqlite_insert(LeituraInterna).values(
+        insercao = insert_conflict(db, LeituraInterna).values(
             usuario_id=user.user_id, tipo=tipo, alvo_id=alvo_id,
             ultima_mensagem_id=ultimo, lida_em=now(),
         )
@@ -219,12 +219,43 @@ async def mensagens_grupo(
             if item.imagem_chave
             else None,
             "audio_url": f"/api/interno/audios/{item.audio_chave}" if item.audio_chave else None,
+            "documento_url": f"/api/interno/documentos/{item.documento_chave}"
+            if item.documento_chave
+            else None,
+            "documento_nome": item.documento_nome,
             "apagada": item.apagada_em is not None,
             "editada_em": item.editada_em.isoformat() if item.editada_em else None,
             "criada_em": item.criada_em.isoformat(),
         }
         for item, nome, foto_chave in reversed(linhas)
     ]
+
+
+@router.post("/grupos/{setor_id}/documentos")
+async def enviar_documento_grupo(
+    setor_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: UsuarioAtual = Depends(get_current_user),
+):
+    await grupo_visivel(db, setor_id, user)
+    chave, arquivo, nome, mime = await guardar_documento(request)
+    try:
+        mensagem = MensagemGrupo(
+            setor_id=setor_id,
+            remetente_id=user.user_id,
+            texto="",
+            documento_chave=chave,
+            documento_nome=nome,
+            documento_mime=mime,
+            criada_em=now(),
+        )
+        db.add(mensagem)
+        await db.commit()
+        return {"id": mensagem.id}
+    except Exception:
+        arquivo.unlink(missing_ok=True)
+        raise
 
 
 @router.post("/grupos/{setor_id}/mensagens")
@@ -282,12 +313,45 @@ async def mensagens(
             if item.imagem_chave
             else None,
             "audio_url": f"/api/interno/audios/{item.audio_chave}" if item.audio_chave else None,
+            "documento_url": f"/api/interno/documentos/{item.documento_chave}"
+            if item.documento_chave
+            else None,
+            "documento_nome": item.documento_nome,
             "apagada": item.apagada_em is not None,
             "editada_em": item.editada_em.isoformat() if item.editada_em else None,
             "criada_em": item.criada_em.isoformat(),
         }
         for item in reversed(registros)
     ]
+
+
+@router.post("/mensagens/{colega_id}/documento")
+async def enviar_documento_direto(
+    colega_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: UsuarioAtual = Depends(get_current_user),
+):
+    colega = await db.get(Usuario, colega_id)
+    if colega is None or not colega.ativo or colega.id == user.user_id:
+        raise HTTPException(status_code=404, detail="Colega indisponível")
+    chave, arquivo, nome, mime = await guardar_documento(request)
+    try:
+        mensagem = MensagemInterna(
+            remetente_id=user.user_id,
+            destinatario_id=colega_id,
+            texto="",
+            documento_chave=chave,
+            documento_nome=nome,
+            documento_mime=mime,
+            criada_em=now(),
+        )
+        db.add(mensagem)
+        await db.commit()
+        return {"id": mensagem.id}
+    except Exception:
+        arquivo.unlink(missing_ok=True)
+        raise
 
 
 @router.post("/mensagens/{colega_id}")
@@ -426,6 +490,7 @@ async def editar_mensagem_direta(
         MensagemInterna.apagada_em.is_(None),
         MensagemInterna.imagem_chave.is_(None),
         MensagemInterna.audio_chave.is_(None),
+        MensagemInterna.documento_chave.is_(None),
     ).values(texto=texto, editada_em=now()))
     if resultado.rowcount != 1:
         await db.rollback()
@@ -450,6 +515,7 @@ async def editar_mensagem_grupo(
         MensagemGrupo.apagada_em.is_(None),
         MensagemGrupo.imagem_chave.is_(None),
         MensagemGrupo.audio_chave.is_(None),
+        MensagemGrupo.documento_chave.is_(None),
     ).values(texto=texto, editada_em=now()))
     if resultado.rowcount != 1:
         await db.rollback()
@@ -471,10 +537,10 @@ async def apagar_mensagem_direta(
     ))).scalar_one_or_none()
     if mensagem is None:
         raise HTTPException(status_code=404, detail="Mensagem não encontrada")
-    arquivos = [chave for chave in (mensagem.imagem_chave, mensagem.audio_chave) if chave]
+    arquivos = [chave for chave in (mensagem.imagem_chave, mensagem.audio_chave, mensagem.documento_chave) if chave]
     await db.execute(update(MensagemInterna).where(
         MensagemInterna.id == mensagem_id, MensagemInterna.apagada_em.is_(None),
-    ).values(texto="", imagem_chave=None, audio_chave=None, apagada_em=now()))
+    ).values(texto="", imagem_chave=None, audio_chave=None, documento_chave=None, documento_nome=None, documento_mime=None, apagada_em=now()))
     await db.commit()
     for chave in arquivos:
         caminho_media(chave).unlink(missing_ok=True)
@@ -495,14 +561,58 @@ async def apagar_mensagem_grupo(
     ))).scalar_one_or_none()
     if mensagem is None:
         raise HTTPException(status_code=404, detail="Mensagem não encontrada")
-    arquivos = [chave for chave in (mensagem.imagem_chave, mensagem.audio_chave) if chave]
+    arquivos = [chave for chave in (mensagem.imagem_chave, mensagem.audio_chave, mensagem.documento_chave) if chave]
     await db.execute(update(MensagemGrupo).where(
         MensagemGrupo.id == mensagem_id, MensagemGrupo.apagada_em.is_(None),
-    ).values(texto="", imagem_chave=None, audio_chave=None, apagada_em=now()))
+    ).values(texto="", imagem_chave=None, audio_chave=None, documento_chave=None, documento_nome=None, documento_mime=None, apagada_em=now()))
     await db.commit()
     for chave in arquivos:
         caminho_media(chave).unlink(missing_ok=True)
     return {"apagada": True}
+
+
+@router.get("/documentos/{chave}")
+async def ler_documento(
+    chave: str,
+    db: AsyncSession = Depends(get_db),
+    user: UsuarioAtual = Depends(get_current_user),
+):
+    if not re.fullmatch(r"[0-9a-f]{32}\.(pdf|txt|doc|docx|xls|xlsx|ppt|pptx)", chave):
+        raise HTTPException(status_code=404, detail="Documento não encontrado")
+    direta = (
+        await db.execute(
+            select(MensagemInterna).where(
+                MensagemInterna.documento_chave == chave,
+                or_(
+                    MensagemInterna.remetente_id == user.user_id,
+                    MensagemInterna.destinatario_id == user.user_id,
+                ),
+            )
+        )
+    ).scalar_one_or_none()
+    mensagem = direta
+    if mensagem is None:
+        atual = await db.get(Usuario, user.user_id)
+        grupo = (
+            await db.execute(
+                select(MensagemGrupo).where(
+                    MensagemGrupo.documento_chave == chave,
+                    *([] if user.role == "gestor" else [MensagemGrupo.setor_id == atual.setor_interno_id]),
+                )
+            )
+        ).scalar_one_or_none()
+        if grupo is None:
+            raise HTTPException(status_code=404, detail="Documento não encontrado")
+        mensagem = grupo
+    arquivo = caminho_media(chave)
+    if not arquivo.is_file():
+        raise HTTPException(status_code=404, detail="Documento não encontrado")
+    return FileResponse(
+        arquivo,
+        media_type=mensagem.documento_mime,
+        filename=mensagem.documento_nome,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("/audios/{chave}")

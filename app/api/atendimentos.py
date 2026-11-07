@@ -6,18 +6,18 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.requests import Request
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api._shared import form
 from app.api.deps import UsuarioAtual, get_current_user
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.upsert import insert_conflict
 from app.core.utils import now
 from app.models import Atribuicao, Conversa, LeituraConversa, Mensagem, Setor, Usuario
 from app.providers import provider_para_numero
 from app.providers.meta import MetaEnvioRecusado, MetaTokenExpirado
-from app.services.media import caminho_media, guardar_audio, guardar_webp
+from app.services.media import caminho_media, guardar_audio, guardar_documento, guardar_webp
 
 router = APIRouter(prefix="/api/atendimentos")
 
@@ -137,7 +137,7 @@ async def marcar_leitura(
         )
     ).scalar() or 0
     if ultimo_id:
-        insercao = sqlite_insert(LeituraConversa).values(
+        insercao = insert_conflict(db, LeituraConversa).values(
             conversa_id=conversa_id,
             usuario_id=user.user_id,
             ultima_mensagem_id=ultimo_id,
@@ -167,6 +167,7 @@ async def enviar(
     conversa = await conversa_visivel(db, conversa_id, user)
     content_type = request.headers.get("content-type", "").split(";")[0].lower()
     audio_chave = None
+    documento_chave = documento_nome = documento_mime = None
     if content_type == "image/webp":
         chave, arquivo = await guardar_webp(request)
         texto = request.query_params.get("texto", "").strip()
@@ -175,6 +176,10 @@ async def enviar(
             raise HTTPException(status_code=422, detail="Texto inválido")
     elif content_type in {"audio/mpeg", "audio/ogg", "audio/webm"}:
         audio_chave, arquivo = await guardar_audio(request)
+        texto = ""
+        chave = None
+    elif request.query_params.get("nome"):
+        documento_chave, arquivo, documento_nome, documento_mime = await guardar_documento(request)
         texto = ""
         chave = None
     else:
@@ -210,6 +215,9 @@ async def enviar(
         texto=texto,
         imagem_chave=chave,
         audio_chave=audio_chave,
+        documento_chave=documento_chave,
+        documento_nome=documento_nome,
+        documento_mime=documento_mime,
         envio_status="pendente",
         criada_em=now(),
     )
@@ -225,6 +233,8 @@ async def enviar(
     try:
         if audio_chave:
             mensagem.provider_id = await provider.enviar_audio(conversa.numero, audio_chave)
+        elif documento_chave:
+            mensagem.provider_id = await provider.enviar_documento(conversa.numero, documento_chave, documento_nome, documento_mime)
         elif chave:
             mensagem.provider_id = await provider.enviar_imagem(
                 conversa.numero, chave, texto_cliente
@@ -326,6 +336,10 @@ async def reenviar(
             )
         elif mensagem.audio_chave:
             mensagem.provider_id = await provider.enviar_audio(conversa.numero, mensagem.audio_chave)
+        elif mensagem.documento_chave:
+            mensagem.provider_id = await provider.enviar_documento(
+                conversa.numero, mensagem.documento_chave, mensagem.documento_nome, mensagem.documento_mime
+            )
         elif mensagem.imagem_chave:
             mensagem.provider_id = await provider.enviar_imagem(
                 conversa.numero, mensagem.imagem_chave, texto_cliente
@@ -409,7 +423,7 @@ async def editar_mensagem_falha(
     user: UsuarioAtual = Depends(get_current_user),
 ):
     mensagem = await mensagem_falha_do_autor(db, conversa_id, mensagem_id, user)
-    if mensagem.audio_chave or mensagem.texto.startswith("Template: "):
+    if mensagem.audio_chave or mensagem.documento_chave or mensagem.texto.startswith("Template: "):
         raise HTTPException(status_code=409, detail="Áudio ou template com falha pode ser reenviado ou descartado, mas não editado")
     texto = (await form(request)).get("texto", "").strip()
     if len(texto) > 4000 or (not texto and not mensagem.imagem_chave):
@@ -440,6 +454,7 @@ async def descartar_mensagem_falha(
     mensagem = await mensagem_falha_do_autor(db, conversa_id, mensagem_id, user)
     imagem_chave = mensagem.imagem_chave
     audio_chave = mensagem.audio_chave
+    documento_chave = mensagem.documento_chave
     resultado = await db.execute(
         delete(Mensagem).where(
             Mensagem.id == mensagem_id,
@@ -455,6 +470,8 @@ async def descartar_mensagem_falha(
         caminho_media(imagem_chave).unlink(missing_ok=True)
     if audio_chave:
         caminho_media(audio_chave).unlink(missing_ok=True)
+    if documento_chave:
+        caminho_media(documento_chave).unlink(missing_ok=True)
     return {"id": mensagem_id, "descartada": True}
 
 
@@ -481,6 +498,25 @@ async def imagem_mensagem(
         media_type="image/webp",
         headers={"Cache-Control": "private, max-age=3600"},
     )
+
+
+@router.get("/{conversa_id}/mensagens/{mensagem_id}/documento")
+async def documento_mensagem(
+    conversa_id: int,
+    mensagem_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: UsuarioAtual = Depends(get_current_user),
+):
+    await conversa_visivel(db, conversa_id, user)
+    mensagem = await db.get(Mensagem, mensagem_id)
+    if mensagem is None or mensagem.conversa_id != conversa_id or not mensagem.documento_chave:
+        raise HTTPException(status_code=404, detail="Documento não encontrado")
+    arquivo = caminho_media(mensagem.documento_chave)
+    if not arquivo.is_file():
+        raise HTTPException(status_code=404, detail="Documento não encontrado")
+    return FileResponse(arquivo, media_type=mensagem.documento_mime,
+                        filename=mensagem.documento_nome,
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/{conversa_id}/mensagens/{mensagem_id}/audio")

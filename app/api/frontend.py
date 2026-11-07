@@ -24,6 +24,7 @@ from app.models import (
     Usuario,
 )
 from app.providers import CLIENTES, provider_atual
+from app.services import atendimento
 from app.services.atendimento import configuracao_bot, em_expediente
 from app.services.media import caminho_media, foto_url, guardar_webp
 from app.services.presenca import esta_conectado
@@ -70,6 +71,11 @@ def mensagem_json(mensagem: Mensagem) -> dict:
             f"/api/atendimentos/{mensagem.conversa_id}/mensagens/{mensagem.id}/audio"
             if mensagem.audio_chave else None
         ),
+        "documento_url": (
+            f"/api/atendimentos/{mensagem.conversa_id}/mensagens/{mensagem.id}/documento"
+            if mensagem.documento_chave else None
+        ),
+        "documento_nome": mensagem.documento_nome,
         "autor_id": mensagem.autor_id,
         "criada_em": mensagem.criada_em.isoformat() if mensagem.criada_em else None,
     }
@@ -100,7 +106,7 @@ async def registrar_presenca(db: AsyncSession = Depends(get_db), user: UsuarioAt
 
 @router.get("/operacao-status")
 async def operacao_status(db: AsyncSession = Depends(get_db), user: UsuarioAtual = Depends(get_current_user)):
-    return {"em_expediente": await em_expediente(db, now())}
+    return {"em_expediente": await em_expediente(db, atendimento.now())}
 
 
 @router.post("/me/foto")

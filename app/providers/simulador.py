@@ -22,6 +22,9 @@ class SimuladorProvider:
     async def enviar_audio(self, numero: str, audio_chave: str) -> str | None:
         return None
 
+    async def enviar_documento(self, numero: str, chave: str, nome: str, mime: str) -> str | None:
+        return None
+
     async def enviar_template(self, numero: str, nome: str, idioma: str) -> str | None:
         return None
 

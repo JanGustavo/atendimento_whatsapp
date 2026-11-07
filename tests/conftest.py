@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
 os.environ.setdefault("JWT_SECRET", "segredo-exclusivo-dos-testes-m1")
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 os.environ["WHATSAPP_PROVIDER"] = "simulador"
 os.environ["REMOTO_PROVIDER"] = "simulado"
 os.environ["ENABLE_SIMULATOR"] = "true"

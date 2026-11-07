@@ -6,8 +6,8 @@ from app.core.database import Base
 import app.models  # noqa: F401
 
 url = get_settings().database_url.replace("sqlite+aiosqlite:", "sqlite+pysqlite:", 1)
-if not url.startswith("sqlite+pysqlite:"):
-    raise RuntimeError("Migração alpha suporta apenas SQLite")
+if not url.startswith(("sqlite+pysqlite:", "postgresql+psycopg:")):
+    raise RuntimeError("Use SQLite ou PostgreSQL com psycopg")
 
 if context.is_offline_mode():
     context.configure(url=url, target_metadata=Base.metadata, literal_binds=True)

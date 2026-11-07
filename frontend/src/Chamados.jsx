@@ -125,7 +125,7 @@ function NovoChamado({ computadores, busy, onCreate }) {
   </section>
 }
 
-export function ChamadosVendedor({ chamados, computadores, busy, onCreate, modoApresentacao }) {
+export function ChamadosVendedor({ chamados, computadores, busy, onCreate, modoApresentacao, versaoTempoReal, tempoRealConectado }) {
   const [acessos, setAcessos] = useState([])
   const [sessoesRemotas, setSessoesRemotas] = useState({ monitor_conectado: false, sessoes: [] })
   const [erroAcesso, setErroAcesso] = useState('')
@@ -167,9 +167,9 @@ export function ChamadosVendedor({ chamados, computadores, busy, onCreate, modoA
       } catch { /* rede indisponivel, nao presumir que a sessao foi encerrada */ }
     }
     carregar()
-    const intervalo = setInterval(carregar, 3000)
+    const intervalo = setInterval(carregar, tempoRealConectado ? 60000 : 3000)
     return () => { ativo = false; clearInterval(intervalo) }
-  }, [])
+  }, [versaoTempoReal, tempoRealConectado])
   async function decidir(id, acao) {
     const corpo = new URLSearchParams({ decisao: acao })
     const resposta = await fetchApi(`/api/meus-acessos/${id}/decisao`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: corpo })
@@ -299,7 +299,7 @@ function CadastroComputador({ usuarios, busy, onCreateComputer }) {
   </section>
 }
 
-export default function Chamados({ me, chamados, computadores, usuarios, busy, onRequest, onClose, onCreateComputer, modoApresentacao }) {
+export default function Chamados({ me, chamados, computadores, usuarios, busy, onRequest, onClose, onCreateComputer, modoApresentacao, versaoTempoReal, tempoRealConectado }) {
   const [sessoesRemotas, setSessoesRemotas] = useState({ monitor_conectado: false, meshcentral_url: null, remoto_provider: 'simulado', sessoes: [] })
   const avisoSessao = useAvisoSessao()
   useEffect(() => {
@@ -315,9 +315,9 @@ export default function Chamados({ me, chamados, computadores, usuarios, busy, o
       } catch { /* historico permanece visivel */ }
     }
     atualizar()
-    const intervalo = setInterval(atualizar, 3000)
+    const intervalo = setInterval(atualizar, tempoRealConectado ? 60000 : 3000)
     return () => { ativo = false; clearInterval(intervalo) }
-  }, [])
+  }, [versaoTempoReal, tempoRealConectado])
   const aguardando = chamados.filter(chamado => chamado.status === 'aberto').length
   return <EstruturaChamados
     titulo="Chamados dos computadores"

@@ -15,12 +15,14 @@ from app.api.frontend import router as frontend_router
 from app.api.gestor import router as gestor_router
 from app.api.interno import router as interno_router
 from app.api.simulador import router as simulador_router
+from app.api.tempo_real import router as tempo_real_router
 from app.api.webhook import router as webhook_router
 from app.core.config import get_settings
 from app.core.database import async_session_maker
 from app.providers import provider_atual
 from app.services.atendimento import verificar_timers
 from app.services.meshcentral_events import acompanhar_meshcentral
+import app.services.tempo_real  # noqa: F401 - registra avisos após commit
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +82,7 @@ app.include_router(chamados_router)
 app.include_router(interno_router)
 app.include_router(eventos_router)
 app.include_router(webhook_router)
+app.include_router(tempo_real_router)
 
 
 @app.get("/", include_in_schema=False)

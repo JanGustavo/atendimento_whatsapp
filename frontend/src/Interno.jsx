@@ -49,8 +49,8 @@ async function editar(url, texto) {
 }
 
 function rotasDe(grupo, colega) {
-  if (grupo) return { mensagens: `grupos/${grupo.id}/mensagens`, imagens: `grupos/${grupo.id}/imagens`, audios: `grupos/${grupo.id}/audios`, apagar: id => `grupos/${grupo.id}/mensagens/${id}` }
-  if (colega) return { mensagens: `mensagens/${colega.id}`, imagens: `mensagens/${colega.id}/imagem`, audios: `mensagens/${colega.id}/audio`, apagar: id => `mensagens/${colega.id}/${id}` }
+  if (grupo) return { mensagens: `grupos/${grupo.id}/mensagens`, imagens: `grupos/${grupo.id}/imagens`, audios: `grupos/${grupo.id}/audios`, documentos: `grupos/${grupo.id}/documentos`, apagar: id => `grupos/${grupo.id}/mensagens/${id}` }
+  if (colega) return { mensagens: `mensagens/${colega.id}`, imagens: `mensagens/${colega.id}/imagem`, audios: `mensagens/${colega.id}/audio`, documentos: `mensagens/${colega.id}/documento`, apagar: id => `mensagens/${colega.id}/${id}` }
   return null
 }
 
@@ -233,7 +233,7 @@ function Avatar({ nome, fotoUrl, grande }) {
 
 /* ───────────── dados ───────────── */
 
-function useSetores(onErro) {
+function useSetores(onErro, versaoTempoReal, tempoRealConectado) {
   const [setores, setSetores] = useState([])
   useEffect(() => {
     let ativo = true
@@ -241,13 +241,13 @@ function useSetores(onErro) {
       .then(novos => ativo && setSetores(atuais => (JSON.stringify(atuais) === JSON.stringify(novos) ? atuais : novos)))
       .catch(falha => ativo && onErro(falha.message))
     atualizar()
-    const id = setInterval(atualizar, INTERVALO_MS)
+    const id = setInterval(atualizar, tempoRealConectado ? 60000 : INTERVALO_MS)
     return () => { ativo = false; clearInterval(id) }
-  }, [onErro])
+  }, [onErro, versaoTempoReal, tempoRealConectado])
   return setores
 }
 
-function useMensagens(caminho, onErro) {
+function useMensagens(caminho, onErro, versaoTempoReal, tempoRealConectado) {
   const [mensagens, setMensagens] = useState([])
   const [temAnteriores, setTemAnteriores] = useState(false)
   const ciclo = useRef(0)
@@ -299,7 +299,7 @@ function useMensagens(caminho, onErro) {
     buscandoAnteriores.current = false
     if (!caminho) return
     atualizar(true)
-    const id = setInterval(() => atualizar(false), INTERVALO_MS)
+    const id = setInterval(() => atualizar(false), tempoRealConectado ? 60000 : INTERVALO_MS)
     return () => {
       clearInterval(id)
       if (ciclo.current === cicloAtual) {
@@ -309,7 +309,11 @@ function useMensagens(caminho, onErro) {
         requisicaoAnteriores.current = null
       }
     }
-  }, [caminho, atualizar])
+  }, [caminho, atualizar, tempoRealConectado])
+
+  useEffect(() => {
+    if (versaoTempoReal) atualizar(false)
+  }, [versaoTempoReal])
 
   const carregarAnteriores = useCallback(async () => {
     if (!caminho || !temAnteriores || !primeiroId.current || buscandoAnteriores.current) return false
@@ -550,6 +554,12 @@ function ListaMensagens({ mensagens, meId, nomeRemetente, fotoRemetente, ehGrupo
                   <div><button type="button" onClick={() => setEditandoId(null)} disabled={salvando}>Cancelar</button><button type="submit" disabled={salvando || !textoEditado.trim()}>Salvar</button></div>
                 </form> : mensagem.apagada ? <div className="message-text int-deleted">Mensagem apagada</div> : mensagem.texto && <div className="message-text">{mensagem.texto}</div>}
                 {mensagem.audio_url && <audio controls preload="metadata" src={mensagem.audio_url} aria-label="Áudio do chat interno" />}
+                {mensagem.documento_url && (
+                  <a className="message-document" href={mensagem.documento_url} download={mensagem.documento_nome || 'documento'}>
+                    <Icone nome="clipe" tamanho={18} />
+                    <span>{mensagem.documento_nome || 'Baixar documento'}</span>
+                  </a>
+                )}
                 {mensagem.imagem_url && (
                   <button
                     type="button"
@@ -571,7 +581,7 @@ function ListaMensagens({ mensagens, meId, nomeRemetente, fotoRemetente, ehGrupo
                   <button type="button" className="int-message-menu-trigger" aria-label="Opções da mensagem" aria-expanded={menuId === mensagem.id} onClick={() => setMenuId(menuId === mensagem.id ? null : mensagem.id)}><Icone nome="opcoes" tamanho={16} /></button>
                   {menuId === mensagem.id && <div className="int-message-menu">
                     {mensagem.texto && <button type="button" title="Copiar mensagem" aria-label="Copiar mensagem" onClick={async () => { const ok = await copiarTexto(mensagem.texto); setCopiaStatus(ok ? 'Mensagem copiada.' : 'Não foi possível copiar.'); setMenuId(null) }}><Icone nome="copiar" tamanho={16} /></button>}
-                    {minha && !somenteLeitura && !mensagem.imagem_url && !mensagem.audio_url && <button type="button" title="Editar mensagem" aria-label="Editar mensagem" onClick={() => { setEditandoId(mensagem.id); setTextoEditado(mensagem.texto); setMenuId(null) }}><Icone nome="editar" tamanho={16} /></button>}
+                    {minha && !somenteLeitura && !mensagem.imagem_url && !mensagem.audio_url && !mensagem.documento_url && <button type="button" title="Editar mensagem" aria-label="Editar mensagem" onClick={() => { setEditandoId(mensagem.id); setTextoEditado(mensagem.texto); setMenuId(null) }}><Icone nome="editar" tamanho={16} /></button>}
                     {minha && !somenteLeitura && <button type="button" title="Apagar mensagem" aria-label="Apagar mensagem" onClick={() => { setMenuId(null); if (window.confirm('Apagar esta mensagem para todos no chat interno?')) onApagar(mensagem.id) }}><Icone nome="apagar" tamanho={16} /></button>}
                   </div>}
                 </div>}
@@ -585,15 +595,17 @@ function ListaMensagens({ mensagens, meId, nomeRemetente, fotoRemetente, ehGrupo
   )
 }
 
-function Composer({ rotas, destino, onEnviado, onErro }) {
+function Composer({ rotas, destino, onEnviado, onErro, onSoltarArquivo }) {
   const [texto, setTexto] = useState('')
   const [imagem, setImagem] = useState(null)
   const [previa, setPrevia] = useState(null)
   const [enviando, setEnviando] = useState(false)
   const [gravando, setGravando] = useState(false)
+  const [anexosAbertos, setAnexosAbertos] = useState(false)
   const [segundos, setSegundos] = useState(0)
   const campo = useRef(null)
   const arquivo = useRef(null)
+  const documentoArquivo = useRef(null)
   const audioArquivo = useRef(null)
   const gravador = useRef(null)
   const cancelarAudio = useRef(false)
@@ -687,6 +699,30 @@ function Composer({ rotas, destino, onEnviado, onErro }) {
     finally { setEnviando(false) }
   }
 
+  async function enviarDocumento(arquivoEscolhido) {
+    if (enviando || arquivoEscolhido.size > 16 * 1024 * 1024) {
+      onErro('Escolha um documento de até 16 MB.')
+      return
+    }
+    setEnviando(true); onErro('')
+    try {
+      const params = new URLSearchParams({ nome: arquivoEscolhido.name })
+      await postar(
+        `${BASE}/${rotas.documentos}?${params}`,
+        {
+          headers: { 'Content-Type': arquivoEscolhido.type || 'application/octet-stream' },
+          body: arquivoEscolhido,
+        },
+        'Não foi possível enviar o documento.'
+      )
+      await onEnviado()
+    } catch (falha) {
+      onErro(falha.message)
+    } finally {
+      setEnviando(false)
+    }
+  }
+
   async function alternarGravacao() {
     if (gravador.current) { gravador.current.stop(); return }
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
@@ -715,6 +751,20 @@ function Composer({ rotas, destino, onEnviado, onErro }) {
     } catch { onErro('Não foi possível acessar o microfone. Confira a permissão do navegador.') }
   }
 
+  // Registra o handler de drop para o chat-pane pai acionar
+  useEffect(() => {
+    if (onSoltarArquivo) {
+      onSoltarArquivo.current = async (arq) => {
+        if (!arq) return
+        if (arq.type.startsWith('image/')) {
+          escolherImagem(arq)
+        } else {
+          await enviarDocumento(arq)
+        }
+      }
+    }
+  })
+
   return (
     <div className="chat-composer">
       {gravando && <div className="gravacao-status" role="status"><span className="gravacao-ponto" />Gravando {String(Math.floor(segundos / 60)).padStart(2, '0')}:{String(segundos % 60).padStart(2, '0')}<button type="button" onClick={() => { cancelarAudio.current = true; gravador.current?.stop() }}>Cancelar</button><span>Toque no microfone verde para enviar.</span></div>}
@@ -726,9 +776,16 @@ function Composer({ rotas, destino, onEnviado, onErro }) {
         </div>
       )}
       <form onSubmit={enviar}>
-        <input ref={arquivo} type="file" accept="image/*" hidden onChange={e => escolherImagem(e.target.files?.[0])} />
+        <input ref={arquivo} type="file" accept="image/*" hidden onChange={e => { const escolhida = e.target.files?.[0]; e.target.value = ''; escolherImagem(escolhida) }} />
         <input ref={audioArquivo} type="file" accept=".mp3,.ogg,audio/mpeg,audio/ogg" hidden onChange={e => { const escolhido = e.target.files?.[0]; e.target.value = ''; if (escolhido) enviarAudio(escolhido) }} />
-        <button type="button" className="int-icon-btn" onClick={() => arquivo.current?.click()} disabled={enviando} aria-label="Anexar imagem" title="Anexar imagem"><Icone nome="clipe" /></button>
+        <input ref={documentoArquivo} type="file" accept=".pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx" hidden onChange={e => { const escolhido = e.target.files?.[0]; e.target.value = ''; if (escolhido) enviarDocumento(escolhido) }} />
+        <div className="anexo-menu-wrap">
+          <button type="button" className="int-icon-btn" onClick={() => setAnexosAbertos(valor => !valor)} disabled={enviando || gravando} aria-label="Anexar arquivo" aria-expanded={anexosAbertos} title="Anexar arquivo"><Icone nome="clipe" /></button>
+          {anexosAbertos && <div className="anexo-menu" role="menu">
+            <button type="button" role="menuitem" onClick={() => { setAnexosAbertos(false); arquivo.current?.click() }}>Imagem</button>
+            <button type="button" role="menuitem" onClick={() => { setAnexosAbertos(false); documentoArquivo.current?.click() }}>Documento PDF/Office</button>
+          </div>}
+        </div>
         <button type="button" className="int-icon-btn int-audio-attach" onClick={() => audioArquivo.current?.click()} disabled={enviando || gravando} aria-label="Anexar áudio" title="Anexar áudio"><Icone nome="mic" tamanho={20} /><span>Áudio</span></button>
         <textarea ref={campo} rows="1" value={texto} maxLength="4000" placeholder={`Mensagem para ${destino}`} aria-label="Mensagem"
           onChange={e => setTexto(e.target.value)} onKeyDown={aoTeclar} onPaste={aoColar} disabled={gravando} />
@@ -736,16 +793,18 @@ function Composer({ rotas, destino, onEnviado, onErro }) {
           <Icone nome="enviar" tamanho={16} /><span>{enviando ? 'Enviando…' : 'Enviar'}</span>
         </button> : <button type="button" className={`atendimento-mic${gravando ? ' gravando-audio' : ''}`} disabled={enviando} onClick={alternarGravacao} aria-label={gravando ? 'Parar e enviar gravação' : 'Gravar áudio'} title={gravando ? 'Parar e enviar gravação' : 'Gravar áudio'}><Icone nome="mic" /></button>}
       </form>
-      <small className="composer-hint">Enter envia · Shift+Enter quebra a linha · imagens até 12 MB · áudio até 16 MB</small>
+      <small className="composer-hint">Enter envia · Shift+Enter quebra a linha · documentos até 16 MB · imagens até 12 MB</small>
     </div>
   )
 }
 
 /* ───────────── conversa ativa ───────────── */
 
-function Conversa({ rotas, grupo, colega, me, onVoltar, onImagem, onErro, atualizarConversas, onOpen, modoApresentacao }) {
-  const { mensagens, temAnteriores, atualizar, carregarAnteriores, marcarApagada } = useMensagens(rotas.mensagens, onErro)
+function Conversa({ rotas, grupo, colega, me, onVoltar, onImagem, onErro, atualizarConversas, onOpen, modoApresentacao, versaoTempoReal, tempoRealConectado }) {
+  const { mensagens, temAnteriores, atualizar, carregarAnteriores, marcarApagada } = useMensagens(rotas.mensagens, onErro, versaoTempoReal, tempoRealConectado)
   const ultimaMensagemId = mensagens.at(-1)?.id
+  const [arrastandoInt, setArrastandoInt] = useState(false)
+  const dropHandlerRef = useRef(null)
 
   // marca como lida enquanto a conversa está aberta
   useEffect(() => {
@@ -761,11 +820,39 @@ function Conversa({ rotas, grupo, colega, me, onVoltar, onImagem, onErro, atuali
       .catch(() => {})
   }, [rotas.mensagens, ultimaMensagemId, grupo, colega, atualizarConversas])
 
+  function aoArrastarSobrePane(evento) {
+    evento.preventDefault()
+    if ([...evento.dataTransfer.types].includes('Files')) setArrastandoInt(true)
+  }
+
+  function aoSairDoPane(evento) {
+    if (evento.currentTarget.contains(evento.relatedTarget)) return
+    setArrastandoInt(false)
+  }
+
+  async function aoSoltarNoPane(evento) {
+    evento.preventDefault()
+    setArrastandoInt(false)
+    const arq = evento.dataTransfer.files?.[0]
+    if (!arq) return
+    if (dropHandlerRef.current) await dropHandlerRef.current(arq)
+  }
+
   return (
-    <>
+    <div
+      className={arrastandoInt ? 'int-chat-wrap drop-ativo' : 'int-chat-wrap'}
+      onDragOver={aoArrastarSobrePane}
+      onDragLeave={aoSairDoPane}
+      onDrop={aoSoltarNoPane}
+    >
+      {arrastandoInt && (
+        <div className="drop-overlay" aria-hidden="true">
+          Solte para enviar o arquivo
+        </div>
+      )}
       <CabecalhoChat grupo={grupo} colega={colega} onVoltar={onVoltar} onImagem={onImagem} />
       <ListaMensagens
-        mensagens={modoApresentacao ? mensagens.map(mensagem => ({ ...mensagem, texto: 'Mensagem de demonstração', imagem_url: null, audio_url: null, remetente_nome: `Colaborador ${mensagem.remetente_id}`, remetente_foto_url: null })) : mensagens}
+        mensagens={modoApresentacao ? mensagens.map(mensagem => ({ ...mensagem, texto: 'Mensagem de demonstração', imagem_url: null, audio_url: null, documento_url: null, documento_nome: null, remetente_nome: `Colaborador ${mensagem.remetente_id}`, remetente_foto_url: null })) : mensagens}
         meId={me.id}
         nomeRemetente={grupo ? null : colega.nome}
         fotoRemetente={grupo ? null : colega.foto_url}
@@ -796,14 +883,15 @@ function Conversa({ rotas, grupo, colega, me, onVoltar, onImagem, onErro, atuali
         destino={grupo ? `Grupo · ${grupo.nome}` : colega.nome}
         onEnviado={() => atualizar(true)}
         onErro={onErro}
+        onSoltarArquivo={dropHandlerRef}
       />}
-    </>
+    </div>
   )
 }
 
 /* ───────────── página ───────────── */
 
-export default function Interno({ me, abrirColegaId, onOpen, onUnreadChange, onVisualizarImagem, papelParede, opacidadePapelParede, tomPapelParede, modoApresentacao }) {
+export default function Interno({ me, abrirColegaId, onOpen, onUnreadChange, onVisualizarImagem, papelParede, opacidadePapelParede, tomPapelParede, modoApresentacao, versaoTempoReal, tempoRealConectado }) {
   const [erro, setErro] = useState('')
   const [aberto, setAberto] = useState(null)
   const [colegaSel, setColegaSel] = useState(null)
@@ -825,11 +913,11 @@ export default function Interno({ me, abrirColegaId, onOpen, onUnreadChange, onV
     .catch(falha => setErro(falha.message)), [onUnreadChange])
   useEffect(() => {
     atualizarConversas()
-    const id = setInterval(atualizarConversas, INTERVALO_MS)
+    const id = setInterval(atualizarConversas, tempoRealConectado ? 60000 : INTERVALO_MS)
     return () => clearInterval(id)
-  }, [atualizarConversas])
+  }, [atualizarConversas, versaoTempoReal, tempoRealConectado])
 
-  const setores = useSetores(setErro)
+  const setores = useSetores(setErro, versaoTempoReal, tempoRealConectado)
   const setoresVisiveis = modoApresentacao ? setores.map(setor => ({ ...setor, pessoas: setor.pessoas.map(pessoa => ({ ...pessoa, nome: nomeApresentacao(pessoa), foto_url: null })) })) : setores
   const conversasVisiveis = modoApresentacao ? conversas.map(item => ({ ...item, nome: item.tipo === 'grupo' ? item.nome : `Colaborador ${item.alvo_id}`, foto_url: null, ultimo_remetente: item.ultimo_remetente ? 'Colaborador' : null, ultima_previa: item.ultima_previa ? 'Mensagem de demonstração' : null })) : conversas
   const pessoas = useMemo(() => setores.flatMap(setor => setor.pessoas), [setores])
@@ -886,6 +974,8 @@ export default function Interno({ me, abrirColegaId, onOpen, onUnreadChange, onV
             </div>
           ) : (
             <Conversa
+              versaoTempoReal={versaoTempoReal}
+              tempoRealConectado={tempoRealConectado}
               key={rotas.mensagens}
               rotas={rotas}
               grupo={grupo}

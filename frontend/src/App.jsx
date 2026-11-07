@@ -9,6 +9,7 @@ import ModalImagem from './ModalImagem.jsx'
 import { converterWebp } from './images.js'
 import { feriadosNacionais } from './feriados.js'
 import { requisitar as fetchApi, obterJSON as getJSON, enviarFormulario as postForm } from './api.js'
+import { useTempoReal } from './tempoReal.js'
 
 const roleName = { gestor: 'Gestor', supervisor: 'Supervisor', colaborador: 'Colaborador' }
 const nomeDemonstracao = (tipo, id) => `${tipo} ${String(id || 1).padStart(2, '0')}`
@@ -349,6 +350,7 @@ function MessageBubbles({ messages, simulator = false, onRetry, onEdit, onDiscar
                   </button>
                 )}
                 {message.audio_url && <audio controls preload="metadata" src={message.audio_url} aria-label="Áudio da conversa" />}
+                {message.documento_url && <a className="message-document" href={message.documento_url} download={message.documento_nome || 'documento'}><Icon name="clip" size={18} />{message.documento_nome || 'Baixar documento'}</a>}
                 {editId === message.id ? (
                   <form className="failed-message-editor" onSubmit={async (event) => {
                     event.preventDefault()
@@ -393,7 +395,7 @@ function MessageBubbles({ messages, simulator = false, onRetry, onEdit, onDiscar
                   onRetry && editId !== message.id && (
                     <div className="failed-message-actions">
                       <button className="retry-message" disabled={busy} onClick={() => onRetry(message.id)}>Reenviar</button>
-                      {!message.audio_url && !message.texto?.startsWith('Template: ') && <button className="retry-message" disabled={busy} onClick={() => { setEditId(message.id); setEditText(message.texto) }}>Editar</button>}
+                      {!message.audio_url && !message.documento_url && !message.texto?.startsWith('Template: ') && <button className="retry-message" disabled={busy} onClick={() => { setEditId(message.id); setEditText(message.texto) }}>Editar</button>}
                       <button className="retry-message" disabled={busy} onClick={() => {
                         if (window.confirm('Descartar o registro local desta mensagem com falha? Em falhas de rede, confira o WhatsApp do cliente: ela pode ter sido entregue.')) onDiscard(message.id)
                       }}>Descartar</button>
@@ -447,6 +449,7 @@ function Inbox({
   onArchive,
   onCreateContact,
   onSendAudio,
+  onSendDocument,
   onSendTemplate,
   onTransfer,
   onUploadPhoto,
@@ -467,9 +470,11 @@ function Inbox({
   const [segundosGravacao, setSegundosGravacao] = useState(0)
   const [anexosAbertos, setAnexosAbertos] = useState(false)
   const [previaWpp, setPreviaWpp] = useState(null)
+  const [arrastandoWpp, setArrastandoWpp] = useState(false)
   const destinoRef = useRef(null)
   const fotoRef = useRef(null)
   const arquivoWppRef = useRef(null)
+  const documentoWppRef = useRef(null)
   const audioWppRef = useRef(null)
   const gravadorRef = useRef(null)
   const cancelarGravacaoRef = useRef(false)
@@ -481,6 +486,7 @@ function Inbox({
   useEffect(() => setDestino(''), [selectedId])
   useEffect(() => { setImagemWpp(null); setPreviaWpp(null) }, [selectedId])
   useEffect(() => setAnexosAbertos(false), [selectedId])
+  useEffect(() => { setArrastandoWpp(false) }, [selectedId])
   useEffect(() => {
     if (!gravando) return undefined
     const intervalo = window.setInterval(() => setSegundosGravacao((valor) => valor + 1), 1000)
@@ -728,7 +734,32 @@ function Inbox({
       <section className="chat-pane" aria-label="Conversa selecionada" style={papelParede ? {
         '--wpp-wallpaper': `linear-gradient(rgba(0,0,0,${opacidadePapelParede}),rgba(0,0,0,${opacidadePapelParede})), url("${papelParede}")`,
         '--wpp-wallpaper-size': 'cover',
-      } : undefined}>
+      } : undefined}
+        onDragOver={(evento) => {
+          evento.preventDefault()
+          if ([...evento.dataTransfer.types].includes('Files')) setArrastandoWpp(true)
+        }}
+        onDragLeave={(evento) => {
+          if (evento.currentTarget.contains(evento.relatedTarget)) return
+          setArrastandoWpp(false)
+        }}
+        onDrop={async (evento) => {
+          evento.preventDefault()
+          setArrastandoWpp(false)
+          const arq = evento.dataTransfer.files?.[0]
+          if (!arq || !selected || selected.status !== 'aberta') return
+          if (arq.type.startsWith('image/')) {
+            escolherImagemWpp(arq)
+          } else {
+            await onSendDocument(selected.id, arq)
+          }
+        }}
+      >
+        {arrastandoWpp && (
+          <div className="drop-overlay" aria-hidden="true">
+            Solte para enviar o arquivo
+          </div>
+        )}
         {!temSelecao ? (
           <div className="chat-placeholder">
             <div className="placeholder-mark">
@@ -840,11 +871,17 @@ function Inbox({
                     event.target.value = ''
                     if (arquivo && selected) await onSendAudio(selected.id, arquivo)
                   }} />
+                  <input ref={documentoWppRef} type="file" accept=".pdf,.txt,.doc,.docx,.xls,.xlsx,.ppt,.pptx" hidden onChange={async (event) => {
+                    const arquivo = event.target.files?.[0]
+                    event.target.value = ''
+                    if (arquivo && selected) await onSendDocument(selected.id, arquivo)
+                  }} />
                   <div className="anexo-menu-wrap">
                     <button type="button" className="int-icon-btn" onClick={() => setAnexosAbertos((valor) => !valor)} disabled={busy || janelaBloqueada || gravando} aria-label="Anexar arquivo" aria-expanded={anexosAbertos} title="Anexar arquivo"><Icon name="clip" size={20} /></button>
                     {anexosAbertos && <div className="anexo-menu" role="menu">
                       <button type="button" role="menuitem" onClick={() => { setAnexosAbertos(false); arquivoWppRef.current?.click() }}>Imagem</button>
                       <button type="button" role="menuitem" onClick={() => { setAnexosAbertos(false); audioWppRef.current?.click() }}>Áudio MP3/OGG</button>
+                      <button type="button" role="menuitem" onClick={() => { setAnexosAbertos(false); documentoWppRef.current?.click() }}>Documento PDF/Office</button>
                     </div>}
                   </div>
                   <textarea
@@ -1510,6 +1547,11 @@ function Simulator({ data, client, setClient, onSend, busy }) {
 
 export default function App() {
   const [me, setMe] = useState(undefined)
+  const { versao: versaoTempoReal, conectado: tempoRealConectado } = useTempoReal(me?.id)
+  const tempoRealConectadoRef = useRef(false)
+  tempoRealConectadoRef.current = tempoRealConectado
+  const consultarEventosRef = useRef(null)
+  const ultimaConsultaEventos = useRef(0)
   const [modoApresentacao, setModoApresentacao] = useState(() => sessionStorage.getItem('fortgiro-apresentacao') === '1' || new URLSearchParams(location.search).get('apresentacao') === '1')
   const [imagemModal, setImagemModal] = useState(null)
   const [papelParede, setPapelParede] = useState(lerPapelParede)
@@ -1547,7 +1589,7 @@ export default function App() {
   const detalheVisivel = modoApresentacao && detail ? {
     ...detail,
     conversa: conversaDemonstracao(detail.conversa),
-    mensagens: detail.mensagens?.map(mensagem => ({ ...mensagem, texto: 'Mensagem de demonstração', imagem_url: null, audio_url: null })),
+    mensagens: detail.mensagens?.map(mensagem => ({ ...mensagem, texto: 'Mensagem de demonstração', imagem_url: null, audio_url: null, documento_url: null, documento_nome: null })),
   } : detail
   const configuracaoVisivel = modoApresentacao && config ? { ...config, usuarios: config.usuarios?.map(usuarioDemonstracao) } : config
   const computadoresVisiveis = modoApresentacao ? computadores.map(pc => ({ ...pc, nome: nomeDemonstracao('Computador', pc.id), dono_nome: nomeDemonstracao('Colaborador', pc.dono_id) })) : computadores
@@ -1596,9 +1638,9 @@ export default function App() {
       } catch { /* Mantém o último contador até a próxima consulta. */ }
     }
     atualizar()
-    const intervalo = setInterval(atualizar, 3000)
+    const intervalo = setInterval(atualizar, tempoRealConectado ? 60000 : 3000)
     return () => { ativo = false; clearInterval(intervalo) }
-  }, [me?.id])
+  }, [me?.id, tempoRealConectado])
 
   useEffect(() => {
     if (!me) return
@@ -1635,7 +1677,10 @@ export default function App() {
         }
         eventosProntos.current = true
         await consultar()
-        intervalo = setInterval(consultar, 3000)
+        consultarEventosRef.current = consultar
+        intervalo = setInterval(() => {
+          if (!tempoRealConectadoRef.current || Date.now() - ultimaConsultaEventos.current >= 60000) consultar()
+        }, 3000)
       } catch {
         if (!cancelado) setTimeout(iniciar, 3000)
       }
@@ -1650,6 +1695,7 @@ export default function App() {
         })
         const dados = await getJSON(`/api/eventos?${parametros}`)
         if (cancelado) return
+        ultimaConsultaEventos.current = Date.now()
         cursores.current = { whatsapp: dados.ultimo_whatsapp, interno: dados.ultimo_interno }
         if (dados.whatsapp.length || dados.interno.length) {
           naoLidasRef.current = {
@@ -1674,6 +1720,7 @@ export default function App() {
     return () => {
       cancelado = true
       clearInterval(intervalo)
+      consultarEventosRef.current = null
       eventosProntos.current = false
     }
   }, [me?.id])
@@ -1778,23 +1825,38 @@ export default function App() {
   }, [page, client])
 
   useEffect(() => {
+    if (!me || !versaoTempoReal) return
+    consultarEventosRef.current?.()
+    getJSON('/api/interno/conversas')
+      .then(resumo => setInternoNaoLidasTotal(resumo.nao_lidas))
+      .catch(() => {})
+    if (page === 'inbox' || page === 'manager') {
+      refreshConversations()
+      if (page === 'inbox') refreshDetail()
+    }
+    if (page === 'tickets') refreshTickets()
+    if (page === 'simulator') refreshSimulator()
+    if (page === 'manager') refreshConfig()
+  }, [versaoTempoReal])
+
+  useEffect(() => {
     if (!me) return
     refreshConversations()
-    const interval = setInterval(refreshConversations, 3000)
+    const interval = setInterval(refreshConversations, tempoRealConectado ? 60000 : 3000)
     return () => {
       clearInterval(interval)
       listaSeq.current++
     }
-  }, [me, page, refreshConversations])
+  }, [me, page, refreshConversations, tempoRealConectado])
   useEffect(() => {
     if (!selectedId || page !== 'inbox') return
     refreshDetail()
-    const interval = setInterval(refreshDetail, 3000)
+    const interval = setInterval(refreshDetail, tempoRealConectado ? 60000 : 3000)
     return () => {
       clearInterval(interval)
       detalheSeq.current++
     }
-  }, [selectedId, page, refreshDetail])
+  }, [selectedId, page, refreshDetail, tempoRealConectado])
   useEffect(() => {
     if (
       page === 'inbox' &&
@@ -1860,22 +1922,22 @@ export default function App() {
       } catch { /* Mantém a última contagem até a próxima consulta. */ }
     }
     atualizar()
-    const intervalo = setInterval(atualizar, 3000)
+    const intervalo = setInterval(atualizar, tempoRealConectado ? 60000 : 3000)
     return () => { ativo = false; clearInterval(intervalo) }
-  }, [me?.id, me?.role])
+  }, [me?.id, me?.role, tempoRealConectado])
 
   useEffect(() => {
     if (page !== 'tickets') return
     refreshTickets()
-    const interval = setInterval(refreshTickets, 3000)
+    const interval = setInterval(refreshTickets, tempoRealConectado ? 60000 : 3000)
     return () => clearInterval(interval)
-  }, [page, refreshTickets])
+  }, [page, refreshTickets, tempoRealConectado])
   useEffect(() => {
     if (page !== 'simulator') return
     refreshSimulator()
-    const interval = setInterval(refreshSimulator, 3000)
+    const interval = setInterval(refreshSimulator, tempoRealConectado ? 60000 : 3000)
     return () => clearInterval(interval)
-  }, [page, refreshSimulator])
+  }, [page, refreshSimulator, tempoRealConectado])
 
   async function login(values) {
     setBusy(true)
@@ -2117,6 +2179,14 @@ export default function App() {
             FortGiro <span>/</span> <strong>{headerTitle}</strong>
           </div>
           <div className="topbar-right">
+            <span
+              className={`connection-status ${tempoRealConectado ? 'online' : 'polling'}`}
+              title={tempoRealConectado ? 'Conectado em tempo real via WebSocket' : 'Modo contingência: atualizando por polling periódico'}
+              aria-label={tempoRealConectado ? 'Tempo real conectado' : 'Modo contingência'}
+            >
+              <span className="connection-status-dot" />
+              <span className="connection-status-label">{tempoRealConectado ? 'Tempo real' : 'Polling'}</span>
+            </span>
             <button type="button" className="demo-mode-toggle" onClick={() => { const novo = !modoApresentacao; sessionStorage.setItem('fortgiro-apresentacao', novo ? '1' : '0'); if (location.search) history.replaceState({}, '', location.pathname); setModoApresentacao(novo) }} aria-pressed={modoApresentacao}>Modo apresentação · {modoApresentacao ? 'Ligado' : 'Desligado'}</button>
             <span className="topbar-date">
               {messageDay(new Date().toISOString())}
@@ -2203,6 +2273,9 @@ export default function App() {
             onSendAudio={(id, arquivo) => actionRaw(`/api/atendimentos/${id}/mensagens`, {
               method: 'POST', headers: { 'Content-Type': arquivo.type || (arquivo.name.toLowerCase().endsWith('.ogg') ? 'audio/ogg' : 'audio/mpeg') }, body: arquivo,
             }, 'Áudio enviado.')}
+            onSendDocument={(id, arquivo) => actionRaw(`/api/atendimentos/${id}/mensagens?${new URLSearchParams({ nome: arquivo.name })}`, {
+              method: 'POST', headers: { 'Content-Type': arquivo.type || 'application/octet-stream' }, body: arquivo,
+            }, 'Documento enviado.')}
             onSendTemplate={(id) => action(`/api/atendimentos/${id}/template`, {}, 'Template enviado ao contato.')}
             onCreateContact={async (nome, numero, optin) => {
               setBusy(true); setError('')
@@ -2334,6 +2407,8 @@ export default function App() {
         {page === 'tickets' &&
           (me.role === 'colaborador' ? (
             <ChamadosVendedor
+              versaoTempoReal={versaoTempoReal}
+              tempoRealConectado={tempoRealConectado}
               modoApresentacao={modoApresentacao}
               chamados={chamadosVisiveis}
               computadores={computadoresVisiveis}
@@ -2348,6 +2423,8 @@ export default function App() {
             />
           ) : (
             <Chamados
+              versaoTempoReal={versaoTempoReal}
+              tempoRealConectado={tempoRealConectado}
               modoApresentacao={modoApresentacao}
               me={meVisivel}
               chamados={chamadosVisiveis}
@@ -2371,6 +2448,8 @@ export default function App() {
           ))}
         {page === 'interno' && (
           <Interno
+            versaoTempoReal={versaoTempoReal}
+            tempoRealConectado={tempoRealConectado}
             me={meVisivel}
             modoApresentacao={modoApresentacao}
             papelParede={papelParede}

@@ -4422,3 +4422,47 @@ td small {
 .atendimento-filtro span { min-width: 16px; padding: 1px 4px; }
 .atendimento-layout .int-message-options { z-index: 2; }
 .copy-feedback { position: sticky; bottom: 8px; z-index: 35; width: fit-content; margin: 8px auto; padding: 7px 13px; border-radius: 20px; background: #252a2c; color: #fff; box-shadow: 0 3px 12px #0003; font-size: 12px; cursor: pointer; }
+
+/* ── indicador de conexão em tempo real ── */
+.connection-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 14px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  user-select: none;
+  transition: background-color 0.2s, color 0.2s;
+}
+.connection-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+.connection-status.online {
+  background: #edf7ed;
+  color: #1e4620;
+}
+.connection-status.online .connection-status-dot {
+  background: #2e7d32;
+  box-shadow: 0 0 0 2px rgba(46, 125, 50, 0.2);
+}
+.connection-status.polling {
+  background: #fbf0dc;
+  color: #7a4f01;
+}
+.connection-status.polling .connection-status-dot {
+  background: #d97706;
+}
+@media (max-width: 650px) {
+  .connection-status-label {
+    display: none;
+  }
+  .connection-status {
+    padding: 6px;
+  }
+}

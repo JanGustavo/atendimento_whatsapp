@@ -11,4 +11,4 @@ Uma gravação confirmada no banco acorda as conexões do único worker do FastA
 3. Repita em `https://painel.jangustavo.me/painel` depois de entrar no Cloudflare Access. O WS deve usar `wss://painel.jangustavo.me/api/tempo-real`, com a mesma origem. O Tunnel suporta WebSocket. Se o handshake falhar, confira a proteção Access da rota, o Tunnel e a opção WebSockets da zona Cloudflare.
 4. Desconecte a rede por um instante e reconecte. A tela deve recuperar a conexão ou voltar ao polling durante a queda.
 
-Esta implementação usa memória do processo e pressupõe o único worker definido no Dockerfile. Antes de rodar várias réplicas ou workers, será necessário um mecanismo de publicação entre processos. O domínio interno ainda será configurado depois; o cliente escolhe `ws` ou `wss` a partir do protocolo e host da página, sem domínio fixo no código.
+Esta implementação suporta processo único em memória e múltiplos workers ou réplicas via LISTEN/NOTIFY do PostgreSQL. O domínio interno ainda será configurado depois; o cliente escolhe `ws` ou `wss` a partir do protocolo e host da página, sem domínio fixo no código.

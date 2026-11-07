@@ -22,6 +22,7 @@ from app.core.database import async_session_maker
 from app.providers import provider_atual
 from app.services.atendimento import verificar_timers
 from app.services.meshcentral_events import acompanhar_meshcentral
+from app.services.tempo_real import escutar_notificacoes_postgres
 import app.services.tempo_real  # noqa: F401 - registra avisos após commit
 
 logger = logging.getLogger(__name__)
@@ -41,12 +42,13 @@ async def timer_loop() -> None:
 async def lifespan(_app: FastAPI):
     tarefa = asyncio.create_task(timer_loop())
     monitor = asyncio.create_task(acompanhar_meshcentral())
+    ouvinte_postgres = asyncio.create_task(escutar_notificacoes_postgres())
     try:
         yield
     finally:
-        for task in (tarefa, monitor):
+        for task in (tarefa, monitor, ouvinte_postgres):
             task.cancel()
-        for task in (tarefa, monitor):
+        for task in (tarefa, monitor, ouvinte_postgres):
             with suppress(asyncio.CancelledError):
                 await task
 

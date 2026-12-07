@@ -11,6 +11,7 @@ from app.api.atendimentos import router as atendimentos_router
 from app.api.auth import router as auth_router
 from app.api.chamados import router as chamados_router
 from app.api.eventos import router as eventos_router
+from app.api.evolution import router as evolution_router
 from app.api.frontend import router as frontend_router
 from app.api.gestor import router as gestor_router
 from app.api.interno import router as interno_router
@@ -22,6 +23,7 @@ from app.core.database import async_session_maker
 from app.providers import provider_atual
 from app.services.atendimento import verificar_timers
 from app.services.meshcentral_events import acompanhar_meshcentral
+from app.services.evolution_sessoes import monitorar_sessoes
 from app.services.tempo_real import escutar_notificacoes_postgres
 import app.services.tempo_real  # noqa: F401 - registra avisos após commit
 
@@ -42,13 +44,14 @@ async def timer_loop() -> None:
 async def lifespan(_app: FastAPI):
     tarefa = asyncio.create_task(timer_loop())
     monitor = asyncio.create_task(acompanhar_meshcentral())
+    monitor_evolution = asyncio.create_task(monitorar_sessoes())
     ouvinte_postgres = asyncio.create_task(escutar_notificacoes_postgres())
     try:
         yield
     finally:
-        for task in (tarefa, monitor, ouvinte_postgres):
+        for task in (tarefa, monitor, monitor_evolution, ouvinte_postgres):
             task.cancel()
-        for task in (tarefa, monitor, ouvinte_postgres):
+        for task in (tarefa, monitor, monitor_evolution, ouvinte_postgres):
             with suppress(asyncio.CancelledError):
                 await task
 
@@ -83,6 +86,7 @@ app.include_router(gestor_router)
 app.include_router(chamados_router)
 app.include_router(interno_router)
 app.include_router(eventos_router)
+app.include_router(evolution_router)
 app.include_router(webhook_router)
 app.include_router(tempo_real_router)
 

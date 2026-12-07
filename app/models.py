@@ -113,21 +113,43 @@ class ConfiguracaoBot(Base):
     mensagem_fora_expediente: Mapped[str] = mapped_column(Text, nullable=False)
     mensagem_reabertura: Mapped[str] = mapped_column(Text, nullable=False)
     mensagem_standby: Mapped[str] = mapped_column(Text, nullable=False)
+    timer_espera_segundos: Mapped[int] = mapped_column(Integer, default=90, nullable=False)
+    timer_aviso_segundos: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    timer_maximo_segundos: Mapped[int] = mapped_column(Integer, default=210, nullable=False)
+
+
+class InstanciaWhatsApp(Base):
+    __tablename__ = "instancias_whatsapp"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nome: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    usuario_id: Mapped[int | None] = mapped_column(ForeignKey("usuarios.id"), unique=True)
+    numero: Mapped[str | None] = mapped_column(String(30))
+    estado: Mapped[str] = mapped_column(String(20), default="desconectado", nullable=False)
+    verificada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    desconectada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=False))
+    usuario: Mapped[Usuario | None] = relationship()
 
 
 class Conversa(Base):
     __tablename__ = "conversas"
     __table_args__ = (
         Index(
-            "uq_conversa_aberta_numero",
+            "uq_conversa_aberta_numero_legado",
             "numero",
             unique=True,
-            sqlite_where=text("status = 'aberta'"),
-            postgresql_where=text("status = 'aberta'"),
+            sqlite_where=text("status = 'aberta' AND instancia_id IS NULL"),
+            postgresql_where=text("status = 'aberta' AND instancia_id IS NULL"),
+        ),
+        Index(
+            "uq_conversa_aberta_numero_instancia", "numero", "instancia_id", unique=True,
+            sqlite_where=text("status = 'aberta' AND instancia_id IS NOT NULL"),
+            postgresql_where=text("status = 'aberta' AND instancia_id IS NOT NULL"),
         ),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     numero: Mapped[str] = mapped_column(String(30), index=True)
+    instancia_id: Mapped[int | None] = mapped_column(ForeignKey("instancias_whatsapp.id"), index=True)
     nome_contato: Mapped[str | None] = mapped_column(String(120))
     foto_chave: Mapped[str | None] = mapped_column(String(40))
     setor_id: Mapped[int | None] = mapped_column(ForeignKey("setores.id"))

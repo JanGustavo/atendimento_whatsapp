@@ -19,15 +19,16 @@ from app.models import (
     Atribuicao,
     ConfiguracaoBot,
     Conversa,
+    LeituraInterna,
     Mensagem,
     MensagemGrupo,
-    LeituraInterna,
     Setor,
     SetorInterno,
     SimuladorEstado,
     Usuario,
 )
-from app.providers import provider_para_numero
+from app.providers import provider_para_conversa, provider_para_numero
+from app.services.atendimento import configuracao_bot
 from app.services.auth_service import get_password_hash
 
 router = APIRouter(prefix="/api/gestor")
@@ -69,6 +70,16 @@ async def salvar_configuracao_bot(
             raise HTTPException(status_code=422, detail=f"Texto inválido: {campo}")
         textos[campo] = texto
     registro = await db.get(ConfiguracaoBot, 1)
+    atual = await configuracao_bot(db)
+    try:
+        espera = int(dados.get("timer_espera_segundos", atual["timer_espera_segundos"]))
+        aviso = int(dados.get("timer_aviso_segundos", atual["timer_aviso_segundos"]))
+        maximo = int(dados.get("timer_maximo_segundos", atual["timer_maximo_segundos"]))
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=422, detail="Prazos do atendimento inválidos") from None
+    if not (30 <= espera <= 3600 and 15 <= aviso <= 1800
+            and espera + aviso <= maximo <= 7200):
+        raise HTTPException(status_code=422, detail="Prazos do atendimento inválidos")
     if registro is None:
         registro = ConfiguracaoBot(id=1)
         db.add(registro)
@@ -76,6 +87,9 @@ async def salvar_configuracao_bot(
     registro.dias_fechados = datas
     for campo, texto in textos.items():
         setattr(registro, campo, texto)
+    registro.timer_espera_segundos = espera
+    registro.timer_aviso_segundos = aviso
+    registro.timer_maximo_segundos = maximo
     await db.commit()
     return {"ok": True}
 
@@ -371,7 +385,7 @@ async def transferir(
             etapa="atribuida",
             primeira_resposta_em=None,
             timer_inicio_em=instante if vendas else None,
-            timer_prazo_em=instante + timedelta(seconds=get_settings().timer_espera_segundos)
+            timer_prazo_em=instante + timedelta(seconds=(await configuracao_bot(db))["timer_espera_segundos"])
             if vendas
             else None,
             timer_aviso_em=None,
@@ -405,7 +419,9 @@ async def transferir(
         db.add(mensagem)
         await db.flush()
         try:
-            mensagem.provider_id = await provider_para_numero(conversa.numero).enviar_texto(
+            provider = (provider_para_numero(conversa.numero) if conversa.instancia_id is None
+                        else await provider_para_conversa(db, conversa))
+            mensagem.provider_id = await provider.enviar_texto(
                 conversa.numero, texto
             )
         except Exception:

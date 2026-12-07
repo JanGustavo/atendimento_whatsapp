@@ -14,12 +14,27 @@ from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.upsert import insert_conflict
 from app.core.utils import now
-from app.models import Atribuicao, Conversa, LeituraConversa, Mensagem, Setor, Usuario
-from app.providers import provider_para_numero
+from app.models import (
+    Atribuicao,
+    Conversa,
+    InstanciaWhatsApp,
+    LeituraConversa,
+    Mensagem,
+    Setor,
+    Usuario,
+)
+from app.providers import provider_para_conversa, provider_para_numero
 from app.providers.meta import MetaEnvioRecusado, MetaTokenExpirado
+from app.services.atendimento import configuracao_bot
 from app.services.media import caminho_media, guardar_audio, guardar_documento, guardar_webp
 
 router = APIRouter(prefix="/api/atendimentos")
+
+
+async def provider_do_atendimento(db: AsyncSession, conversa: Conversa):
+    if conversa.instancia_id is None:
+        return provider_para_numero(conversa.numero)
+    return await provider_para_conversa(db, conversa)
 
 
 async def exigir_janela_texto(db: AsyncSession, conversa: Conversa) -> None:
@@ -45,13 +60,24 @@ async def novo_contato(
         raise HTTPException(status_code=422, detail="Informe nome e número com DDI e DDD")
     if dados.get("optin") != "sim":
         raise HTTPException(status_code=422, detail="Confirme o consentimento do contato para receber mensagens")
+    config = get_settings()
+    instancia = None
+    if config.whatsapp_provider == "evolution":
+        alvo_id = user.user_id if user.role != "gestor" else None
+        instancia = (await db.execute(select(InstanciaWhatsApp).where(
+            InstanciaWhatsApp.usuario_id == alvo_id,
+            InstanciaWhatsApp.estado == "conectado",
+        ))).scalar_one_or_none()
+        if instancia is None:
+            raise HTTPException(status_code=409, detail="Conecte seu WhatsApp antes de iniciar um contato")
     existente = (await db.execute(select(Conversa.id).where(
-        Conversa.numero == numero, Conversa.status == "aberta"
+        Conversa.numero == numero, Conversa.status == "aberta",
+        Conversa.instancia_id == (instancia.id if instancia else None),
     ))).scalar_one_or_none()
     if existente:
         raise HTTPException(status_code=409, detail="Já existe atendimento aberto para esse número")
-    config = get_settings()
     conversa = Conversa(numero=numero, nome_contato=nome, atribuido_id=user.user_id,
+                       instancia_id=instancia.id if instancia else None,
                        status="aberta", etapa="atribuida", contato_optin_em=now())
     db.add(conversa)
     await db.flush()
@@ -60,20 +86,23 @@ async def novo_contato(
     if config.whatsapp_provider == "meta" and not config.meta_template_nome:
         await db.commit()
         return {"id": conversa.id, "template_enviado": False}
+    primeiro_texto = f"Olá, {nome}. Aqui é {user.nome}, da FortGiro. Como posso ajudar?"
     mensagem = Mensagem(conversa_id=conversa.id, autor_id=user.user_id, origem="humano",
-                       texto=f"Template: {config.meta_template_nome or 'simulado'}",
+                       texto=primeiro_texto if instancia else f"Template: {config.meta_template_nome or 'simulado'}",
                        envio_status="pendente", criada_em=now())
     db.add(mensagem)
     await db.flush()
     try:
-        mensagem.provider_id = await provider_para_numero(numero).enviar_template(
-            numero, config.meta_template_nome or "simulado", config.meta_template_idioma
+        provider = await provider_do_atendimento(db, conversa)
+        mensagem.provider_id = (
+            await provider.enviar_texto(numero, primeiro_texto) if instancia else
+            await provider.enviar_template(numero, config.meta_template_nome or "simulado", config.meta_template_idioma)
         )
         mensagem.envio_status = "enviada"
     except Exception:
         mensagem.envio_status = "falhou"
         await db.commit()
-        raise HTTPException(status_code=502, detail="Contato salvo, mas o template falhou. Verifique a conexão Meta antes de reenviar.")
+        raise HTTPException(status_code=502, detail="Contato salvo, mas a primeira mensagem falhou. Verifique a conexão e reenvie.")
     await db.commit()
     return {"id": conversa.id, "template_enviado": True, "envio_status": "enviada"}
 
@@ -96,7 +125,7 @@ async def enviar_template_contato(
     db.add(mensagem)
     await db.flush()
     try:
-        mensagem.provider_id = await provider_para_numero(conversa.numero).enviar_template(
+        mensagem.provider_id = await (await provider_do_atendimento(db, conversa)).enviar_template(
             conversa.numero, config.meta_template_nome or "simulado", config.meta_template_idioma
         )
         mensagem.envio_status = "enviada"
@@ -229,7 +258,7 @@ async def enviar(
         "gestor": "Gestor",
     }[user.role]
     texto_cliente = f"*{papel} {user.nome}*\n{texto}" if texto else f"*{papel} {user.nome}*"
-    provider = provider_para_numero(conversa.numero)
+    provider = await provider_do_atendimento(db, conversa)
     try:
         if audio_chave:
             mensagem.provider_id = await provider.enviar_audio(conversa.numero, audio_chave)
@@ -328,7 +357,7 @@ async def reenviar(
         if mensagem.texto
         else f"*{papel} {user.nome}*"
     )
-    provider = provider_para_numero(conversa.numero)
+    provider = await provider_do_atendimento(db, conversa)
     try:
         if mensagem.texto.startswith("Template: "):
             mensagem.provider_id = await provider.enviar_template(
@@ -601,7 +630,7 @@ async def transferir_atendimento(
     antigo_id = conversa.atribuido_id
     novo_setor_id = setor.id if setor else conversa.setor_id
     vendas = setor.ordem == 1
-    prazo = instante + timedelta(seconds=get_settings().timer_espera_segundos) if vendas else None
+    prazo = instante + timedelta(seconds=(await configuracao_bot(db))["timer_espera_segundos"]) if vendas else None
     condicoes = [
         Conversa.id == conversa.id,
         Conversa.status == "aberta",
@@ -653,7 +682,7 @@ async def transferir_atendimento(
         db.add(mensagem)
         await db.flush()
         try:
-            mensagem.provider_id = await provider_para_numero(conversa.numero).enviar_texto(
+            mensagem.provider_id = await (await provider_do_atendimento(db, conversa)).enviar_texto(
                 conversa.numero, aviso
             )
         except Exception:

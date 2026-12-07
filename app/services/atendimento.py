@@ -9,8 +9,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.upsert import insert_conflict
 from app.core.utils import now
-from app.models import Atribuicao, ConfiguracaoBot, Conversa, Mensagem, Setor, Usuario
-from app.providers import MensagemEntrada, WhatsAppProvider
+from app.models import (
+    Atribuicao,
+    ConfiguracaoBot,
+    Conversa,
+    InstanciaWhatsApp,
+    Mensagem,
+    Setor,
+    Usuario,
+)
+from app.providers import MensagemEntrada, WhatsAppProvider, provider_para_conversa
+from app.providers.evolution import EvolutionProvider
 from app.services.chatbot import MENU_SETOR, processar_mensagem
 
 
@@ -26,6 +35,9 @@ async def configuracao_bot(db: AsyncSession) -> dict:
         "mensagem_fora_expediente": salva.mensagem_fora_expediente if salva else config.mensagem_fora_expediente,
         "mensagem_reabertura": salva.mensagem_reabertura if salva else config.mensagem_reabertura,
         "mensagem_standby": salva.mensagem_standby if salva else config.mensagem_standby,
+        "timer_espera_segundos": salva.timer_espera_segundos if salva else config.timer_espera_segundos,
+        "timer_aviso_segundos": salva.timer_aviso_segundos if salva else config.timer_aviso_segundos,
+        "timer_maximo_segundos": salva.timer_maximo_segundos if salva else config.timer_maximo_segundos,
     }
 
 
@@ -142,7 +154,7 @@ async def _atribuir(
     instante = now()
     setor = await db.get(Setor, conversa.setor_id) if conversa.setor_id else None
     prazo = (
-        instante + timedelta(seconds=get_settings().timer_espera_segundos)
+        instante + timedelta(seconds=(await configuracao_bot(db))["timer_espera_segundos"])
         if setor and setor.ordem == 1
         else None
     )
@@ -190,19 +202,29 @@ async def _atribuir(
         )
     )
     usuario.ultima_atribuicao_em = instante
+    aviso = f"Atendimento encaminhado para {usuario.nome}. Aguarde a resposta."
+    if isinstance(provider, EvolutionProvider):
+        sessao = (await db.execute(select(InstanciaWhatsApp).where(
+            InstanciaWhatsApp.usuario_id == usuario.id,
+            InstanciaWhatsApp.estado == "conectado",
+            InstanciaWhatsApp.numero.is_not(None),
+        ))).scalar_one_or_none()
+        if sessao:
+            aviso = f"Atendimento encaminhado para {usuario.nome}. Para falar com ele no WhatsApp: https://wa.me/{sessao.numero}"
     await _registrar_bot(
         db,
         conversa,
-        f"Atendimento encaminhado para {usuario.nome}. Aguarde a resposta.",
+        aviso,
         provider,
     )
     return True
 
 
 async def receber_mensagem(
-    db: AsyncSession, provider: WhatsAppProvider, entrada: MensagemEntrada
+    db: AsyncSession, provider: WhatsAppProvider, entrada: MensagemEntrada,
+    instancia_id: int | None = None, dono_id: int | None = None,
 ) -> None:
-    """Entrada única para simulador e webhook da Meta."""
+    """Entrada única para simulador e webhooks; conversa separada por número de origem."""
     if entrada.de_mim or "@g.us" in entrada.numero or not entrada.id or not entrada.numero:
         return
     if (await db.execute(select(Mensagem.id).where(Mensagem.provider_id == entrada.id))).first():
@@ -210,31 +232,36 @@ async def receber_mensagem(
     conversa = (
         await db.execute(
             select(Conversa)
-            .where(Conversa.numero == entrada.numero, Conversa.status == "aberta")
+            .where(Conversa.numero == entrada.numero, Conversa.status == "aberta",
+                   Conversa.instancia_id == instancia_id)
             .order_by(Conversa.id.desc())
             .limit(1)
         )
     ).scalar_one_or_none()
+    nova_conversa = conversa is None
     if conversa is None:
         await db.execute(
             insert_conflict(db, Conversa)
             .values(
                 numero=entrada.numero,
+                instancia_id=instancia_id,
                 nome_contato=entrada.nome_contato,
-                etapa="menu_setor",
+                etapa="atribuida" if dono_id is not None else "menu_setor",
+                atribuido_id=dono_id,
                 status="aberta",
                 timer_extensoes=0,
                 criada_em=now(),
             )
             .on_conflict_do_nothing(
-                index_elements=[Conversa.numero],
-                index_where=Conversa.status == "aberta",
+                index_elements=[Conversa.numero, Conversa.instancia_id] if instancia_id is not None else [Conversa.numero],
+                index_where=(Conversa.status == "aberta") & (Conversa.instancia_id.is_not(None) if instancia_id is not None else Conversa.instancia_id.is_(None)),
             )
         )
         conversa = (
             await db.execute(
                 select(Conversa)
-                .where(Conversa.numero == entrada.numero, Conversa.status == "aberta")
+                .where(Conversa.numero == entrada.numero, Conversa.status == "aberta",
+                       Conversa.instancia_id == instancia_id)
                 .limit(1)
             )
         ).scalar_one()
@@ -254,6 +281,20 @@ async def receber_mensagem(
         return
     if entrada.nome_contato:
         conversa.nome_contato = entrada.nome_contato
+    if dono_id is not None:
+        if nova_conversa:
+            db.add(Atribuicao(conversa_id=conversa.id, para_usuario_id=dono_id,
+                              motivo="numero_proprio", criada_em=now()))
+        # A conversa no número central não deve transferir por falta de resposta
+        # depois que o cliente iniciou contato no número do vendedor.
+        await db.execute(update(Conversa).where(
+            Conversa.numero == entrada.numero,
+            Conversa.instancia_id.is_(None),
+            Conversa.atribuido_id == dono_id,
+            Conversa.status == "aberta",
+        ).values(timer_prazo_em=None))
+        await db.commit()
+        return
     # Uma nova mensagem traz de volta uma conversa arquivada sem reiniciar o bot.
     conversa.arquivada_em = None
     conversa.arquivada_por_id = None
@@ -277,6 +318,9 @@ async def receber_mensagem(
         await db.commit()
         return
     novo_estado, respostas, acao = processar_mensagem(conversa.etapa, entrada.texto)
+    if conversa.etapa == "menu_setor" and not nova_conversa and acao is None:
+        # O menu já foi enviado nesta etapa: não responder a cada entrada inválida.
+        respostas.clear()
     if acao == "listar_vendedores":
         vendedores = await vendedores_ativos(db)
         conversa.etapa = "menu_vendedor"
@@ -309,7 +353,8 @@ async def receber_mensagem(
             else None
         )
         if escolhido is None:
-            respostas.append(menu_vendedores(vendedores))
+            # A lista já foi apresentada; números fora do menu não geram novo envio.
+            pass
         else:
             setor = (await db.execute(select(Setor).where(Setor.ordem == 1))).scalar_one_or_none()
             if setor is None:
@@ -326,7 +371,6 @@ async def receber_mensagem(
                     provider,
                 )
     elif acao == "estender_espera":
-        config = get_settings()
         instante = now()
         if (
             conversa.timer_inicio_em
@@ -334,9 +378,9 @@ async def receber_mensagem(
             and instante < conversa.timer_prazo_em
             and conversa.primeira_resposta_em is None
         ):
-            limite = conversa.timer_inicio_em + timedelta(seconds=config.timer_maximo_segundos)
+            limite = conversa.timer_inicio_em + timedelta(seconds=agenda["timer_maximo_segundos"])
             novo_prazo = min(
-                conversa.timer_prazo_em + timedelta(seconds=config.timer_aviso_segundos),
+                conversa.timer_prazo_em + timedelta(seconds=agenda["timer_aviso_segundos"]),
                 limite,
             )
             if conversa.timer_extensoes == 0 and novo_prazo > conversa.timer_prazo_em:
@@ -357,7 +401,7 @@ async def receber_mensagem(
                 )
                 if resultado.rowcount == 1:
                     respostas.append(
-                        f"Tudo bem. Vamos aguardar mais {config.timer_aviso_segundos} segundos pelo vendedor."
+                        f"Tudo bem. Vamos aguardar mais {agenda['timer_aviso_segundos']} segundos pelo vendedor."
                     )
     else:
         conversa.etapa = novo_estado
@@ -369,7 +413,6 @@ async def receber_mensagem(
 
 
 async def verificar_timers(db: AsyncSession, provider: WhatsAppProvider) -> None:
-    config = get_settings()
     instante = now()
     agenda = await configuracao_bot(db)
     if await em_expediente(db, instante, agenda):
@@ -386,6 +429,7 @@ async def verificar_timers(db: AsyncSession, provider: WhatsAppProvider) -> None
             .all()
         )
         for conversa in pendentes:
+            provider_conversa = await provider_para_conversa(db, conversa) if conversa.instancia_id else provider
             resultado = await db.execute(
                 update(Conversa)
                 .where(
@@ -408,7 +452,7 @@ async def verificar_timers(db: AsyncSession, provider: WhatsAppProvider) -> None
                     db,
                     conversa,
                     agenda["mensagem_reabertura"] + "\n" + await menu_setores(db),
-                    provider,
+                    provider_conversa,
                 )
     else:
         await db.execute(
@@ -440,12 +484,25 @@ async def verificar_timers(db: AsyncSession, provider: WhatsAppProvider) -> None
         .all()
     )
     for conversa in conversas:
+        provider_conversa = await provider_para_conversa(db, conversa) if conversa.instancia_id else provider
         if conversa.etapa == "atribuida" and conversa.timer_aviso_em is None:
-            prazo = min(
-                conversa.timer_inicio_em
-                + timedelta(seconds=config.timer_espera_segundos + config.timer_aviso_segundos),
-                conversa.timer_inicio_em + timedelta(seconds=config.timer_maximo_segundos),
-            )
+            if conversa.tentativas_timer >= 2:
+                resultado = await db.execute(
+                    update(Conversa)
+                    .where(
+                        Conversa.id == conversa.id,
+                        Conversa.etapa == "atribuida",
+                        Conversa.primeira_resposta_em.is_(None),
+                        Conversa.timer_prazo_em <= instante,
+                    )
+                    .values(etapa="standby", timer_prazo_em=None)
+                )
+                if resultado.rowcount:
+                    await _registrar_bot(db, conversa, agenda["mensagem_standby"], provider_conversa)
+                continue
+            # O primeiro prazo já foi salvo na atribuição; mudanças no painel
+            # não encurtam nem alongam essa espera em conversas existentes.
+            prazo = conversa.timer_prazo_em + timedelta(seconds=agenda["timer_aviso_segundos"])
             resultado = await db.execute(
                 update(Conversa)
                 .where(
@@ -464,8 +521,8 @@ async def verificar_timers(db: AsyncSession, provider: WhatsAppProvider) -> None
                 await _registrar_bot(
                     db,
                     conversa,
-                    f"Ainda não recebemos resposta. Transferiremos em {config.timer_aviso_segundos} segundos. Responda 1 para esperar mais {config.timer_aviso_segundos} segundos.",
-                    provider,
+                    f"Ainda não recebemos resposta. Transferiremos em {agenda['timer_aviso_segundos']} segundos. Responda 1 para esperar mais {agenda['timer_aviso_segundos']} segundos.",
+                    provider_conversa,
                 )
         elif conversa.etapa == "aviso_transferencia":
             if conversa.tentativas_timer >= 2:
@@ -480,7 +537,7 @@ async def verificar_timers(db: AsyncSession, provider: WhatsAppProvider) -> None
                     .values(etapa="standby", timer_prazo_em=None)
                 )
                 if resultado.rowcount:
-                    await _registrar_bot(db, conversa, agenda["mensagem_standby"], provider)
+                    await _registrar_bot(db, conversa, agenda["mensagem_standby"], provider_conversa)
                 continue
             proximo = await proximo_disponivel(db, excluir_id=conversa.atribuido_id)
             if proximo is None:
@@ -495,7 +552,7 @@ async def verificar_timers(db: AsyncSession, provider: WhatsAppProvider) -> None
                     .values(etapa="standby", timer_prazo_em=None)
                 )
                 if resultado.rowcount:
-                    await _registrar_bot(db, conversa, agenda["mensagem_standby"], provider)
+                    await _registrar_bot(db, conversa, agenda["mensagem_standby"], provider_conversa)
                 continue
-            await _atribuir(db, conversa, proximo, "timer", "aviso_transferencia", provider)
+            await _atribuir(db, conversa, proximo, "timer", "aviso_transferencia", provider_conversa)
     await db.commit()

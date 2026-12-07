@@ -10,6 +10,7 @@ import { converterWebp } from './images.js'
 import { feriadosNacionais } from './feriados.js'
 import { requisitar as fetchApi, obterJSON as getJSON, enviarFormulario as postForm } from './api.js'
 import { useTempoReal } from './tempoReal.js'
+import EvolutionSessoes from './EvolutionSessoes.jsx'
 
 const roleName = { gestor: 'Gestor', supervisor: 'Supervisor', colaborador: 'Colaborador' }
 const nomeDemonstracao = (tipo, id) => `${tipo} ${String(id || 1).padStart(2, '0')}`
@@ -1090,6 +1091,9 @@ function ConfiguracaoAutomacao({ agenda, onSave, busy }) {
         mensagem_fora_expediente: rascunho.mensagem_fora_expediente,
         mensagem_reabertura: rascunho.mensagem_reabertura,
         mensagem_standby: rascunho.mensagem_standby,
+        timer_espera_segundos: rascunho.timer_espera_segundos,
+        timer_aviso_segundos: rascunho.timer_aviso_segundos,
+        timer_maximo_segundos: rascunho.timer_maximo_segundos,
       })) setEditando(false)
     }}>
       <h3>Horários por dia</h3>
@@ -1103,6 +1107,13 @@ function ConfiguracaoAutomacao({ agenda, onSave, busy }) {
             <label>Até <input type="time" value={periodo.fim} onChange={evento => mudarDia(indice, 'fim', evento.target.value)} disabled={!periodo.ativo} required /></label>
           </div>
         })}
+      </div>
+      <h3>Tempo de espera em Vendas</h3>
+      <p className="muted">O prazo começa quando a conversa é atribuída. Após a transferência para um segundo atendente, uma nova espera sem resposta coloca a conversa em espera.</p>
+      <div className="bot-timers">
+        <label>Primeiro aviso (segundos)<input type="number" min="30" max="3600" step="1" required value={rascunho.timer_espera_segundos} onChange={evento => mudarTexto('timer_espera_segundos', Number(evento.target.value))} /></label>
+        <label>Tempo após o aviso (segundos)<input type="number" min="15" max="1800" step="1" required value={rascunho.timer_aviso_segundos} onChange={evento => mudarTexto('timer_aviso_segundos', Number(evento.target.value))} /></label>
+        <label>Limite total com prorrogação (segundos)<input type="number" min={Number(rascunho.timer_espera_segundos) + Number(rascunho.timer_aviso_segundos)} max="7200" step="1" required value={rascunho.timer_maximo_segundos} onChange={evento => mudarTexto('timer_maximo_segundos', Number(evento.target.value))} /></label>
       </div>
       <h3>Dias fechados</h3>
       <p className="muted">Feriados ou pausas específicas. O dia inteiro fica fechado, mesmo que esteja aberto na semana.</p>
@@ -2179,6 +2190,7 @@ export default function App() {
             FortGiro <span>/</span> <strong>{headerTitle}</strong>
           </div>
           <div className="topbar-right">
+            {me.evolution_configured && <EvolutionSessoes me={me} />}
             <span
               className={`connection-status ${tempoRealConectado ? 'online' : 'polling'}`}
               title={tempoRealConectado ? 'Conectado em tempo real via WebSocket' : 'Modo contingência: atualizando por polling periódico'}

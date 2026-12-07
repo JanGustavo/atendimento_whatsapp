@@ -63,7 +63,7 @@ No chat interno, o navegador reduz imagens para até 1600 px e converte para Web
 
 ## Automação e expediente
 
-O gestor configura em **Gestão → Automação** os horários de cada dia da semana, datas fechadas e três textos do bot: fora do expediente, retorno e espera sem atendente. A configuração fica no SQLite e vale para mensagens novas e para o loop do timer. Antes do primeiro salvamento, os horários e textos do `.env` continuam sendo o padrão. O fuso é `EXPEDIENTE_FUSO` (padrão `America/Sao_Paulo`). Um dia marcado como fechado prevalece sobre o horário semanal; o bot responde a primeira mensagem fora do expediente e retoma a conversa quando o expediente abrir. Intervalos que atravessam a meia-noite não são aceitos no formulário atual.
+O gestor configura em **Gestão → Automação** os horários de cada dia da semana, datas fechadas, os três prazos do timer de Vendas e três textos do bot: fora do expediente, retorno e espera sem atendente. A configuração fica no banco e vale para mensagens novas e para o loop do timer. Antes do primeiro salvamento, os valores do `.env` continuam sendo o padrão. O fuso é `EXPEDIENTE_FUSO` (padrão `America/Sao_Paulo`). Um dia marcado como fechado prevalece sobre o horário semanal; o bot responde a primeira mensagem fora do expediente e retoma a conversa quando o expediente abrir. Intervalos que atravessam a meia-noite não são aceitos no formulário atual.
 
 ## Chamados de computador
 

@@ -66,7 +66,25 @@ async def test_chatbot_puro_e_entrada_invalida_repete_menu(ambiente):
     await enviar(maker, "5511888001", "9", "inv-3")
     conversa, mensagens, _ = await dados(maker, "5511888001")
     assert conversa.etapa == "menu_vendedor"
-    assert "Escolha um vendedor" in mensagens[-1].texto
+    assert [m.origem for m in mensagens] == ["cliente", "bot", "cliente", "bot", "cliente"]
+    assert processar_mensagem("menu_vendedor", "abc") == ("menu_vendedor", [], None)
+
+
+async def test_menu_so_e_enviado_uma_vez_por_etapa(ambiente):
+    _, maker = ambiente
+    numero = "5511888099"
+    await enviar(maker, numero, "oi", "menu-1")
+    await enviar(maker, numero, "não sei", "menu-2")
+    await enviar(maker, numero, "99", "menu-3")
+    conversa, mensagens, _ = await dados(maker, numero)
+    assert conversa.etapa == "menu_setor"
+    assert [m.texto for m in mensagens if m.origem == "bot"] == [MENU_SETOR]
+    await enviar(maker, numero, "1", "menu-4")
+    await enviar(maker, numero, "abc", "menu-5")
+    await enviar(maker, numero, "99", "menu-6")
+    conversa, mensagens, _ = await dados(maker, numero)
+    assert conversa.etapa == "menu_vendedor"
+    assert len([m for m in mensagens if m.origem == "bot"]) == 2
 
 
 async def test_opcao_zero_escolhe_menos_conversas_e_historico_original(ambiente, monkeypatch):
@@ -180,6 +198,7 @@ async def test_duas_tentativas_sem_resposta_entram_em_standby_sem_repetir_bot(
     assert conversa.tentativas_timer == 2
     assert len(historico) == 2
     assert "ficou em espera" in mensagens[-1].texto
+    assert sum("Transferiremos" in m.texto for m in mensagens) == 1
     quantidade = len(mensagens)
     instante[0] = BASE + timedelta(seconds=600)
     await timer(maker)

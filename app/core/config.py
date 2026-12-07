@@ -9,7 +9,12 @@ class Settings(BaseSettings):
     jwt_secret: str
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60 * 24
-    whatsapp_provider: Literal["simulador", "meta"] = "simulador"
+    whatsapp_provider: Literal["simulador", "meta", "evolution"] = "simulador"
+    evolution_url: str = "http://evolution:8080"
+    evolution_api_key: str = ""
+    evolution_webhook_secret: str = ""
+    evolution_central_instance: str = "fortgiro-central"
+    evolution_health_interval_seconds: int = 30
     enable_simulator: bool = False
     meta_graph_version: str = "v24.0"
     meta_phone_number_id: str = ""

@@ -12,6 +12,7 @@ async def test_painel_react_e_api_isolada_por_papel(ambiente):
 
     await entrar(client, "a@teste.local")
     perfil = (await client.get("/api/me")).json()
+    assert isinstance(perfil.pop("evolution_configured"), bool)
     assert perfil == {
         "id": 2,
         "nome": "Vendedor A",

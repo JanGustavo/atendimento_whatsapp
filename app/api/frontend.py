@@ -90,6 +90,7 @@ async def me(user: UsuarioAtual = Depends(get_current_user), db: AsyncSession = 
         "email": usuario.email,
         "role": user.role,
         "whatsapp_provider": get_settings().whatsapp_provider,
+        "evolution_configured": bool(get_settings().evolution_api_key and get_settings().evolution_webhook_secret),
         "meta_template_disponivel": bool(get_settings().meta_template_nome),
         "foto_url": foto_url(usuario),
         "presenca_intervalo_segundos": get_settings().presenca_intervalo_segundos,

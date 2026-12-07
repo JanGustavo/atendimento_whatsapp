@@ -254,10 +254,9 @@ async def test_webhook_meta_verifica_assinatura_idempotencia_midia_e_lote(ambien
     ]
     assert [item.texto for item in mensagens if item.origem == "bot"] == [
         "Escolha o setor:\n1 - Vendas/Compra\n2 - Devolução\n3 - Garantia\n4 - Outro",
-        "Escolha o setor:\n1 - Vendas/Compra\n2 - Devolução\n3 - Garantia\n4 - Outro",
         "No momento só atendemos por texto",
     ]
-    assert len(envios) == 3
+    assert len(envios) == 2
 
 
 async def test_meta_envia_imagem_com_legenda(monkeypatch, tmp_path):

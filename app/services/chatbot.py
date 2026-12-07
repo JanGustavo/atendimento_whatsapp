@@ -14,7 +14,7 @@ def processar_mensagem(estado_atual: str, texto: str) -> tuple[str, list[str], s
     if estado_atual == "menu_vendedor":
         if escolha.isdecimal():
             return "atribuida", [], f"escolher_vendedor:{int(escolha)}"
-        return "menu_vendedor", [], "listar_vendedores"
+        return "menu_vendedor", [], None
     if estado_atual == "aviso_transferencia" and escolha == "1":
         return "aviso_transferencia", [], "estender_espera"
     return estado_atual, [], None
